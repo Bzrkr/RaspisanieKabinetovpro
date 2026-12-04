@@ -34,14 +34,10 @@ import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
-import androidx.compose.material3.Checkbox
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.DatePicker
 import androidx.compose.material3.DatePickerDialog
-import androidx.compose.material3.DropdownMenu
-import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
-import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.OutlinedTextField
@@ -70,6 +66,8 @@ import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.LocalUriHandler
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
@@ -79,7 +77,9 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LifecycleEventEffect
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import androidx.lifecycle.repeatOnLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.bzrkr.raspisanie.MainViewModel
 import com.bzrkr.raspisanie.RoomFilter
@@ -92,7 +92,6 @@ import java.net.URLEncoder
 import java.time.Instant
 import java.time.LocalDate
 import java.time.LocalDateTime
-import java.time.ZoneId
 import java.time.ZoneOffset
 import java.time.format.DateTimeFormatter
 import java.time.temporal.ChronoUnit
@@ -118,24 +117,37 @@ private sealed interface ListRow {
 private const val ROOMS_PER_ROW = 2
 
 private val dateFmt = DateTimeFormatter.ofPattern("dd.MM.yyyy")
-private val dateTimeFmt = DateTimeFormatter.ofPattern("dd.MM.yyyy HH:mm")
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun MainScreen(vm: MainViewModel) {
     val st by vm.state.collectAsStateWithLifecycle()
-    // Значение меняется раз в минуту (усечено до минут) — лишних перерисовок экрана нет.
-    val now by produceState(initialValue = LocalDateTime.now().truncatedTo(ChronoUnit.MINUTES)) {
-        while (true) {
-            delay(15_000)
-            value = LocalDateTime.now().truncatedTo(ChronoUnit.MINUTES)
+    val staffVm: StaffViewModel = viewModel()
+    val staffState by staffVm.state.collectAsStateWithLifecycle()
+
+    // Обновляем текущее время точно на границе минуты только пока приложение активно (без фоновых пробуждений).
+    val lifecycleOwner = LocalLifecycleOwner.current
+    val now by produceState(initialValue = LocalDateTime.now().truncatedTo(ChronoUnit.MINUTES), key1 = lifecycleOwner) {
+        lifecycleOwner.lifecycle.repeatOnLifecycle(Lifecycle.State.STARTED) {
+            while (true) {
+                value = LocalDateTime.now().truncatedTo(ChronoUnit.MINUTES)
+                val msToNextMinute = 60_000L - (System.currentTimeMillis() % 60_000L) + 250L
+                delay(msToNextMinute)
+            }
         }
     }
+
     val snackbar = remember { SnackbarHostState() }
     LaunchedEffect(st.message) {
         st.message?.let {
             snackbar.showSnackbar(it)
             vm.messageShown()
+        }
+    }
+    LaunchedEffect(staffState.message) {
+        staffState.message?.let {
+            snackbar.showSnackbar(it)
+            staffVm.messageShown()
         }
     }
 
@@ -147,7 +159,6 @@ fun MainScreen(vm: MainViewModel) {
     var showDatePicker by remember { mutableStateOf(false) }
     var showPaste by remember { mutableStateOf(false) }
     var details by remember { mutableStateOf<Pair<String, LessonItem>?>(null) }
-    val staffVm: StaffViewModel = viewModel()
 
     Box(Modifier.fillMaxSize().background(Pal.Bg)) {
         Column(Modifier.fillMaxSize()) {
@@ -163,6 +174,7 @@ fun MainScreen(vm: MainViewModel) {
                     1 -> TeachersScreen(vm = vm, st = st, onPickDate = { showDatePicker = true })
                     2 -> ChartsScreen(
                         date = st.date,
+                        now = now,
                         onShiftDay = { vm.shiftDay(it) },
                         onPickDate = { showDatePicker = true },
                         staffVm = staffVm,
@@ -295,7 +307,9 @@ private fun TimelineScreen(
         if (!listState.isScrollInProgress) listState.scrollToItem(target)
     }
 
-    val busyCount = st.auditories.count { st.day?.get(it)?.getOrNull(visibleSlot)?.isNotEmpty() == true }
+    val busyCount = remember(st.day, st.auditories, visibleSlot) {
+        st.auditories.count { st.day?.get(it)?.getOrNull(visibleSlot)?.isNotEmpty() == true }
+    }
     val freeCount = st.auditories.size - busyCount
 
     Column(Modifier.fillMaxSize()) {
@@ -309,7 +323,7 @@ private fun TimelineScreen(
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(10.dp),
         ) {
-            HeaderButton(onClick = { vm.shiftDay(-1) }) { ChevronIcon(left = true, color = Color.White) }
+            HeaderButton("Предыдущий день", onClick = { vm.shiftDay(-1) }) { ChevronIcon(left = true, color = Color.White) }
             Box(
                 Modifier
                     .weight(1f)
@@ -345,7 +359,7 @@ private fun TimelineScreen(
                     CalendarIcon(Color.White)
                 }
             }
-            HeaderButton(onClick = { vm.shiftDay(1) }) { ChevronIcon(left = false, color = Color.White) }
+            HeaderButton("Следующий день", onClick = { vm.shiftDay(1) }) { ChevronIcon(left = false, color = Color.White) }
         }
 
         // ------------------------------------------------ фильтры
@@ -444,12 +458,13 @@ private fun TimelineScreen(
 }
 
 @Composable
-private fun HeaderButton(onClick: () -> Unit, content: @Composable () -> Unit) {
+private fun HeaderButton(label: String, onClick: () -> Unit, content: @Composable () -> Unit) {
     Box(
         Modifier
             .size(44.dp)
             .clip(RoundedCornerShape(14.dp))
             .background(Pal.HeaderPill)
+            .semantics { contentDescription = label }
             .clickable(onClick = onClick),
         contentAlignment = Alignment.Center,
     ) { content() }
@@ -522,33 +537,14 @@ private fun BottomBar(selected: Int, onSelect: (Int) -> Unit) {
 }
 
 @Composable
-private fun FilterChipItem(color: Color, text: String, selected: Boolean, onClick: () -> Unit) {
-    Row(
-        Modifier
-            .clip(RoundedCornerShape(16.dp))
-            .background(if (selected) Pal.ChipBg else Color.Transparent)
-            .clickable(onClick = onClick)
-            .padding(horizontal = 8.dp, vertical = 6.dp),
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(6.dp),
-    ) {
-        Dot(color)
-        Text(
-            text,
-            color = if (selected) Pal.Ink else Pal.Ink2,
-            fontSize = 14.sp,
-            fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
-        )
-    }
-}
-
-@Composable
 internal fun NavButton(left: Boolean, onClick: () -> Unit) {
+    val label = if (left) "Предыдущий день" else "Следующий день"
     Box(
         Modifier
             .size(44.dp)
             .clip(RoundedCornerShape(12.dp))
             .background(Pal.ChipBg)
+            .semantics { contentDescription = label }
             .clickable(onClick = onClick),
         contentAlignment = Alignment.Center,
     ) { ChevronIcon(left = left) }
@@ -644,7 +640,7 @@ private fun DetailsDialog(room: String, item: LessonItem, onTeacher: (String) ->
                                 color = Color.White,
                                 border = BorderStroke(1.dp, Pal.Navy),
                                 onClick = {
-                                    val encodedGroup = URLEncoder.encode(g, "UTF-8")
+                                    val encodedGroup = URLEncoder.encode(g, "UTF-8").replace("+", "%20")
                                     runCatching { uri.openUri("https://iis.bsuir.by/schedule/$encodedGroup") }
                                 },
                             ) {

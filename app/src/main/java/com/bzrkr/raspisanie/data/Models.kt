@@ -14,10 +14,14 @@ data class Teacher(
     val photoLink: String? = null,
     val degree: String? = null,
 ) {
-    /** Полное ФИО («Ильясова Мария Сергеевна»), если есть части имени; иначе краткое. */
-    val fullName: String
-        get() = listOfNotNull(lastName, firstName, middleName).filter { it.isNotBlank() }
-            .joinToString(" ").ifBlank { fio }
+    /** Полное ФИО («Ильясова Мария Сергеевна»), вычисляется один раз при создании. */
+    val fullName: String = listOfNotNull(lastName, firstName, middleName)
+        .filter { it.isNotBlank() }
+        .joinToString(" ")
+        .ifBlank { fio }
+
+    /** Кэшированное ФИО в нижнем регистре для мгновенного поиска без аллокаций. */
+    val fullNameLower: String = fullName.lowercase()
 }
 
 /** Даты семестра/сессии преподавателя из ответа API. */
@@ -34,6 +38,7 @@ data class TeacherInfo(
     val meta: TeacherMeta?,
     val announcementsCount: Int,
     val hasSchedule: Boolean,
+    val isLoading: Boolean = false,
 )
 
 /**
@@ -66,17 +71,11 @@ data class Lesson(
         get() = announcementFlag || (subject == null && subjectFullName == null && !note.isNullOrBlank())
 }
 
-/** Данные выгрузки schedules.json в удобном для запросов виде. */
-class ScheduleData(
+/** Лёгкая сводка в памяти — сами занятия читаются по индексу из SQLite. */
+class ScheduleSummary(
     val generatedAt: Instant?,
     val teachers: List<Teacher>,
-    /** Занятия, сгруппированные по названию дня недели ("Понедельник", ...). */
-    val byDay: Map<String, List<Lesson>>,
-    /** Экзамены/консультации (в API это плоский массив, не привязанный к дню недели). */
-    val exams: List<Lesson>,
-    /** Все занятия (в любых кабинетах) преподавателей, которые ведут пары в отслеживаемых кабинетах. */
-    val teacherLessons: Map<String, List<Lesson>> = emptyMap(),
-    val teacherMeta: Map<String, TeacherMeta> = emptyMap(),
+    val teachersByUrlId: Map<String, Teacher>,
 )
 
 /** Объявление из announcement.json (формат тот же, что и в веб-версии). */
@@ -93,6 +92,10 @@ data class Announcement(
     val groups: List<String>,
     val teacher: String?,
 ) {
+    val startDateParsed: LocalDate? = Engine.parseDate(startDate)
+    val endDateParsed: LocalDate? = Engine.parseDate(endDate)
+    val lessonDateParsed: LocalDate? = Engine.parseDate(dateLesson)
+
     /** Ключ для дедупликации (как в веб-версии: время, дата, аудитории, заметка). */
     val dedupeKey: String
         get() = listOf(startTime, startDate.orEmpty(), auditories.joinToString("|"), note.orEmpty()).joinToString("#")

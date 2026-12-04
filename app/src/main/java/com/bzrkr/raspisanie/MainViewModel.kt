@@ -1,6 +1,7 @@
 package com.bzrkr.raspisanie
 
 import android.app.Application
+import android.util.LruCache
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import com.bzrkr.raspisanie.data.Announcement
@@ -8,11 +9,13 @@ import com.bzrkr.raspisanie.data.DayData
 import com.bzrkr.raspisanie.data.Engine
 import com.bzrkr.raspisanie.data.Lesson
 import com.bzrkr.raspisanie.data.LessonItem
-import com.bzrkr.raspisanie.data.TeacherMeta
+import com.bzrkr.raspisanie.data.Repository
+import com.bzrkr.raspisanie.data.ScheduleSummary
 import com.bzrkr.raspisanie.data.Teacher
 import com.bzrkr.raspisanie.data.TeacherInfo
-import com.bzrkr.raspisanie.data.Repository
-import com.bzrkr.raspisanie.data.ScheduleData
+import com.bzrkr.raspisanie.data.TeacherLookup
+import com.bzrkr.raspisanie.data.TeacherMeta
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -53,8 +56,14 @@ data class UiState(
 class MainViewModel(app: Application) : AndroidViewModel(app) {
 
     private val repo = Repository(app)
-    private var data: ScheduleData? = null
+    private var summary: ScheduleSummary? = null
+    private var teacherLookup: TeacherLookup? = null
     private var announcements: List<Announcement> = emptyList()
+
+    /** Потокобезопасный LRU-кэш последних открытых преподавателей (мгновенное переключение без лишней ОЗУ). */
+    private val teacherCache = LruCache<String, Pair<List<Lesson>, TeacherMeta?>>(24)
+    private var scheduleDownloadJob: Job? = null
+    private var selectTeacherJob: Job? = null
 
     private val _state = MutableStateFlow(
         UiState(
@@ -70,23 +79,32 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     init {
         viewModelScope.launch {
             try {
-                data = repo.loadSchedule { stage -> _state.update { it.copy(busyText = stage) } }
+                applySummary(repo.loadScheduleSummary { stage -> _state.update { it.copy(busyText = stage) } })
                 announcements = repo.loadAnnouncements()
+            } catch (e: CancellationException) {
+                throw e
             } catch (e: Exception) {
                 post("Не удалось прочитать сохранённые данные: ${e.message}")
             }
             recompute()
             _state.value.selectedTeacherId?.let { ensureTeacherLoaded(it) }
-            if (data == null) {
+            if (summary == null) {
                 downloadScheduleFromGitHub(auto = true)
             }
             refreshAnnouncements(silent = true)
         }
     }
 
+    private fun applySummary(s: ScheduleSummary?) {
+        summary = s
+        teacherLookup = s?.let { TeacherLookup(it.teachers) }
+        teacherCache.evictAll()
+    }
+
     // ---------------------------------------------------------------- дата / фильтры
 
     fun setDate(date: LocalDate) {
+        if (_state.value.date == date) return
         _state.update { it.copy(date = date) }
         requestRecompute()
     }
@@ -119,19 +137,20 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     // ---------------------------------------------------------------- обновление данных
 
     fun downloadScheduleFromGitHub(auto: Boolean = false) {
-        viewModelScope.launch {
+        if (scheduleDownloadJob?.isActive == true) return
+        scheduleDownloadJob = viewModelScope.launch {
             _state.update { it.copy(busy = true, busyText = "Скачиваю расписание…", progress = null) }
             try {
-                data = repo.downloadScheduleFromGitHub(
+                val loaded = repo.downloadScheduleFromGitHub(
                     onStage = { stage -> _state.update { it.copy(busyText = stage, progress = null) } },
                     onBytes = { done, total ->
                         val mb = "%.1f".format(done / 1048576.0)
                         _state.update {
                             if (total > 0) {
-                                val pct = (done * 100 / total).toInt()
+                                val pct = (done * 100 / total).toInt().coerceIn(0, 100)
                                 val left = 100 - pct
                                 it.copy(
-                                    progress = done.toFloat() / total,
+                                    progress = (done.toFloat() / total).coerceIn(0f, 1f),
                                     busyText = "Скачиваю расписание… $pct%\nосталось $left% ($mb из ${"%.1f".format(total / 1048576.0)} МБ)",
                                 )
                             } else {
@@ -140,11 +159,15 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
                         }
                     },
                 )
+                applySummary(loaded)
                 recompute()
+                _state.value.selectedTeacherId?.let { ensureTeacherLoaded(it) }
                 post("Расписание обновлено")
+            } catch (e: CancellationException) {
+                throw e
             } catch (e: Exception) {
                 post(
-                    if (auto) "Нет данных. Не удалось скачать расписание (${e.message}). Нажмите ⋮ → обновить."
+                    if (auto) "Нет данных. Не удалось скачать расписание (${e.message}). Откройте «Настройки» → «Обновить расписание»."
                     else "Не удалось скачать расписание: ${e.message}"
                 )
             } finally {
@@ -154,19 +177,24 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     fun downloadScheduleFromApi() {
-        viewModelScope.launch {
+        if (scheduleDownloadJob?.isActive == true) return
+        scheduleDownloadJob = viewModelScope.launch {
             _state.update { it.copy(busy = true, busyText = "Выгружаю расписания преподавателей…", progress = 0f) }
             try {
-                data = repo.downloadScheduleFromApi { done, total ->
+                val loaded = repo.downloadScheduleFromApi { done, total ->
                     _state.update {
                         it.copy(
-                            progress = if (total > 0) done.toFloat() / total else null,
+                            progress = if (total > 0) (done.toFloat() / total).coerceIn(0f, 1f) else null,
                             busyText = "Выгружаю расписания: $done из $total",
                         )
                     }
                 }
+                applySummary(loaded)
                 recompute()
+                _state.value.selectedTeacherId?.let { ensureTeacherLoaded(it) }
                 post("Расписание выгружено с iis.bsuir.by")
+            } catch (e: CancellationException) {
+                throw e
             } catch (e: Exception) {
                 post("Ошибка выгрузки: ${e.message}")
             } finally {
@@ -182,6 +210,8 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
                 announcements = repo.loadAnnouncements()
                 recompute()
                 if (!silent) post("Объявления обновлены ($n)")
+            } catch (e: CancellationException) {
+                throw e
             } catch (e: Exception) {
                 if (!silent) post("Не удалось обновить объявления: ${e.message}")
             }
@@ -196,40 +226,44 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
                 announcements = repo.loadAnnouncements()
                 recompute()
                 post("Импорт завершён. Добавлено новых объявлений: $added")
+            } catch (e: CancellationException) {
+                throw e
             } catch (e: Exception) {
                 post("Неверный JSON объявлений: ${e.message}")
             }
         }
     }
 
-    // ---------------------------------------------------------------- преподаватель
-
-    /** Преподаватели вне отслеживаемых кабинетов подгружаются из файла по требованию. */
-    private val extraTeachers = HashMap<String, Pair<List<Lesson>, TeacherMeta?>>()
-
-    private fun lessonsOf(urlId: String): List<Lesson>? =
-        data?.teacherLessons?.get(urlId) ?: extraTeachers[urlId]?.first
-
-    private fun metaOf(urlId: String): TeacherMeta? =
-        data?.teacherMeta?.get(urlId) ?: extraTeachers[urlId]?.second
+    // ---------------------------------------------------------------- преподаватель (индексированные запросы SQLite)
 
     fun teacherInfo(urlId: String): TeacherInfo? {
-        val t = data?.teachers?.firstOrNull { it.urlId == urlId } ?: return null
-        val lessons = lessonsOf(urlId).orEmpty()
-        return TeacherInfo(t, metaOf(urlId), lessons.count { it.isAnnouncement }, lessons.isNotEmpty())
+        val t = summary?.teachersByUrlId?.get(urlId) ?: return null
+        val cached = teacherCache.get(urlId)
+        val lessons = cached?.first.orEmpty()
+        return TeacherInfo(
+            teacher = t,
+            meta = cached?.second,
+            announcementsCount = lessons.count { it.isAnnouncement },
+            hasSchedule = lessons.isNotEmpty(),
+            isLoading = cached == null,
+        )
     }
 
     fun teacherDay(urlId: String, date: LocalDate): List<LessonItem> =
-        Engine.teacherDay(lessonsOf(urlId), date, _state.value.showScheduleAnnouncements)
+        Engine.teacherDay(teacherCache.get(urlId)?.first, date, _state.value.showScheduleAnnouncements)
 
-    fun allTeachers(): List<Teacher> = data?.teachers.orEmpty().sortedBy { it.fullName }
+    fun allTeachers(): List<Teacher> = summary?.teachers.orEmpty()
 
-    /** Подгружает расписание преподавателя из файла, если его нет в памяти. */
+    /** Мгновенно подгружает расписание преподавателя по индексу SQLite (~1–2 мс). */
     private suspend fun ensureTeacherLoaded(urlId: String) {
-        if (lessonsOf(urlId) != null || data == null) return
+        val s = summary ?: return
+        if (teacherCache.get(urlId) != null) return
         try {
-            extraTeachers[urlId] = repo.loadTeacher(urlId)
+            val loaded = repo.loadTeacher(urlId, s.teachersByUrlId[urlId])
+            teacherCache.put(urlId, loaded)
             _state.update { it.copy(teacherDataVersion = it.teacherDataVersion + 1) }
+        } catch (e: CancellationException) {
+            throw e
         } catch (e: Exception) {
             post("Не удалось загрузить расписание преподавателя: ${e.message}")
         }
@@ -240,12 +274,9 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
      * navigate = true — дополнительно переключиться на эту вкладку (клик из таймлайна).
      */
     fun selectTeacher(urlId: String, navigate: Boolean = false) {
-        viewModelScope.launch {
-            if (lessonsOf(urlId) == null) {
-                _state.update { it.copy(busy = true, busyText = "Загружаю расписание преподавателя…", progress = null) }
-                ensureTeacherLoaded(urlId)
-                _state.update { it.copy(busy = false) }
-            }
+        selectTeacherJob?.cancel()
+        selectTeacherJob = viewModelScope.launch {
+            ensureTeacherLoaded(urlId)
             repo.lastTeacherId = urlId
             _state.update {
                 it.copy(
@@ -270,13 +301,18 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
 
     private suspend fun recompute() {
         val s = _state.value
-        val d = data
+        val sum = summary
+        val lookup = teacherLookup
         val anns = announcements
+        val trackedLessons = if (sum != null) {
+            repo.loadTrackedLessonsForDay(Engine.dayName(s.date), sum.teachersByUrlId)
+        } else {
+            emptyList()
+        }
         val day = withContext(Dispatchers.Default) {
-            Engine.buildDay(d, anns, s.date, s.auditories, s.showScheduleAnnouncements)
+            Engine.buildDay(trackedLessons, lookup, anns, s.date, s.auditories, s.showScheduleAnnouncements)
         }
         _state.update {
-            // Если за время расчёта параметры изменились — результат устарел, его заменит новый recompute().
             if (it.date != s.date || it.auditories != s.auditories ||
                 it.showScheduleAnnouncements != s.showScheduleAnnouncements
             ) {
@@ -284,8 +320,8 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
             } else {
                 it.copy(
                     day = day,
-                    hasData = d != null,
-                    generatedAt = d?.generatedAt,
+                    hasData = sum != null,
+                    generatedAt = sum?.generatedAt,
                     announcementsCount = anns.size,
                     busy = false,
                 )

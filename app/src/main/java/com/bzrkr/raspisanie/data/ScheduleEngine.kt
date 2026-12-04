@@ -7,6 +7,7 @@ import java.time.temporal.ChronoUnit
 /** "08:30" или "08:30:00" -> минуты от начала суток. */
 fun timeToMinutes(t: String): Int {
     val p = t.trim().split(":")
+    require(p.size >= 2) { "Invalid time: $t" }
     return p[0].toInt() * 60 + p[1].toInt()
 }
 
@@ -14,6 +15,43 @@ data class Slot(val start: String, val end: String, val breakTime: String) {
     val startMin: Int = timeToMinutes(start)
     val endMin: Int = timeToMinutes(end)
     val label: String get() = "$start – $end"
+}
+
+/** Предварительно нормализованный индекс преподавателей для быстрого сопоставления ФИО без повторных regex. */
+class TeacherLookup(teachers: List<Teacher>) {
+    private val exactByNormFio: Map<String, Teacher>
+    private val normEntries: List<Pair<String, Teacher>>
+    private val lastNamesLower: List<Pair<String, Teacher>>
+
+    init {
+        val exact = HashMap<String, Teacher>(teachers.size * 2)
+        val norms = ArrayList<Pair<String, Teacher>>(teachers.size)
+        val lasts = ArrayList<Pair<String, Teacher>>(teachers.size)
+        for (t in teachers) {
+            val n = Engine.normFio(t.fio)
+            if (n.isNotEmpty()) {
+                exact.putIfAbsent(n, t)
+                norms.add(n to t)
+            }
+            val ln = t.lastName?.lowercase()
+            if (!ln.isNullOrEmpty()) lasts.add(ln to t)
+        }
+        exactByNormFio = exact
+        normEntries = norms
+        lastNamesLower = lasts
+    }
+
+    fun find(fio: String?): Teacher? {
+        val target = Engine.normFio(fio)
+        if (target.isEmpty()) return null
+        exactByNormFio[target]?.let { return it }
+        normEntries.firstOrNull { (n, _) -> n.contains(target) || target.contains(n) }?.let { return it.second }
+        val last = target.substringBefore(" ")
+        if (last.isNotEmpty()) {
+            lastNamesLower.firstOrNull { (ln, _) -> ln.startsWith(last) }?.let { return it.second }
+        }
+        return null
+    }
 }
 
 /** Порт логики из script.js: пары, 4-недельный цикл, подбор занятий по кабинету/дате. */
@@ -76,30 +114,14 @@ object Engine {
         if (p.size != 3) return null
         return try {
             LocalDate.of(p[2].toInt(), p[1].toInt(), p[0].toInt())
-        } catch (e: Exception) {
+        } catch (_: Exception) {
             null
         }
     }
 
     private val parenRegex = Regex("\\s*\\(.*?\\)\\s*")
 
-    private fun normFio(s: String?): String = (s ?: "").replace(parenRegex, "").trim().lowercase()
-
-    /** Поиск преподавателя по ФИО (точное совпадение → вхождение → фамилия). */
-    fun findTeacher(fio: String?, teachers: List<Teacher>): Teacher? {
-        val target = normFio(fio)
-        if (target.isEmpty()) return null
-        teachers.firstOrNull { normFio(it.fio) == target }?.let { return it }
-        teachers.firstOrNull {
-            val n = normFio(it.fio)
-            n.isNotEmpty() && (n.contains(target) || target.contains(n))
-        }?.let { return it }
-        val last = target.split(" ").first()
-        if (last.isNotEmpty()) {
-            teachers.firstOrNull { it.lastName?.lowercase()?.startsWith(last) == true }?.let { return it }
-        }
-        return null
-    }
+    internal fun normFio(s: String?): String = (s ?: "").replace(parenRegex, "").trim().lowercase()
 
     private fun dateMatches(
         date: LocalDate,
@@ -163,12 +185,11 @@ object Engine {
     }
 
     /**
-     * Расписание на день для набора кабинетов.
-     * @param showScheduleAnnouncements показывать ли «объявления», пришедшие в самом расписании.
-     * Объявления из announcement.json (MANUAL) показываются всегда — как в оригинале.
+     * Расписание на день для набора кабинетов (принимает уже отфильтрованные по SQLite-индексу занятия дня).
      */
     fun buildDay(
-        data: ScheduleData?,
+        trackedLessons: List<Lesson>,
+        teacherLookup: TeacherLookup?,
         announcements: List<Announcement>,
         date: LocalDate,
         auditoryList: List<String>,
@@ -179,61 +200,58 @@ object Engine {
         val targets = auditoryList.toSet()
         val week = weekNumber(date)
 
-        if (data != null) {
-            val candidates = (data.byDay[dayName(date)] ?: emptyList()) + data.exams
-            for (l in candidates) {
-                val isAnn = l.isAnnouncement
-                if (!showScheduleAnnouncements && isAnn) continue
-                // Занятие на конкретную дату (экзамен/консультация) не зависит от номера недели.
-                val weekOk = isAnn || l.weeks.contains(week) ||
-                    (l.lessonDateParsed != null && l.lessonDateParsed == date)
-                if (!weekOk) continue
-                if (!dateMatches(date, l.startDateParsed, l.endDateParsed, l.lessonDateParsed)) continue
-                val auds = l.auditories.map { it.trim() }.filter { it in targets }
-                if (auds.isEmpty()) continue
-                val subjectDisplay = if (isAnn) "ОБЪЯВЛЕНИЕ" else (l.subject?.takeIf { it.isNotBlank() } ?: "")
-                for ((idx, slot) in slots.withIndex()) {
-                    if (!overlaps(l.startTime, l.endTime, slot)) continue
-                    for (aud in auds.distinct()) {
-                        acc[aud]!![idx].add(
-                            LessonItem(
-                                subject = subjectDisplay,
-                                type = l.type,
-                                note = l.note?.takeIf { it.isNotBlank() },
-                                startDate = l.startDate,
-                                endDate = l.endDate,
-                                dateLesson = l.dateLesson,
-                                weeks = l.weeks,
-                                teacher = l.teacher?.fio.orEmpty(),
-                                teacherUrlId = l.teacher?.urlId,
-                                rank = l.teacher?.rank,
-                                groups = l.groups,
-                                startTime = l.startTime,
-                                endTime = l.endTime,
-                                isAnnouncement = isAnn,
-                                annSource = if (isAnn) AnnSource.SCHEDULE else null,
-                                annId = null,
-                            )
+        for (l in trackedLessons) {
+            val isAnn = l.isAnnouncement
+            if (!showScheduleAnnouncements && isAnn) continue
+            val weekOk = isAnn || l.weeks.contains(week) ||
+                (l.lessonDateParsed != null && l.lessonDateParsed == date)
+            if (!weekOk) continue
+            if (!dateMatches(date, l.startDateParsed, l.endDateParsed, l.lessonDateParsed)) continue
+            val auds = l.auditories.map { it.trim() }.filter { it in targets }
+            if (auds.isEmpty()) continue
+            val subjectDisplay = if (isAnn) "ОБЪЯВЛЕНИЕ" else (l.subject?.takeIf { it.isNotBlank() } ?: "")
+            val distinctAuds = if (auds.size <= 1) auds else auds.distinct()
+            for ((idx, slot) in slots.withIndex()) {
+                if (!overlaps(l.startTime, l.endTime, slot)) continue
+                for (aud in distinctAuds) {
+                    acc[aud]!![idx].add(
+                        LessonItem(
+                            subject = subjectDisplay,
+                            type = l.type,
+                            note = l.note?.takeIf { it.isNotBlank() },
+                            startDate = l.startDate,
+                            endDate = l.endDate,
+                            dateLesson = l.dateLesson,
+                            weeks = l.weeks,
+                            teacher = l.teacher?.fio.orEmpty(),
+                            teacherUrlId = l.teacher?.urlId,
+                            rank = l.teacher?.rank,
+                            groups = l.groups,
+                            startTime = l.startTime,
+                            endTime = l.endTime,
+                            isAnnouncement = isAnn,
+                            annSource = if (isAnn) AnnSource.SCHEDULE else null,
+                            annId = null,
                         )
-                    }
+                    )
                 }
             }
         }
 
-        val teachers = data?.teachers ?: emptyList()
         for (ann in announcements) {
             val auds = ann.auditories.map { it.trim() }.filter { it in targets }
             if (auds.isEmpty()) continue
-            val start = parseDate(ann.startDate)
-            val end = parseDate(ann.endDate)
-            val single = parseDate(ann.dateLesson)
+            val start = ann.startDateParsed
+            val end = ann.endDateParsed
+            val single = ann.lessonDateParsed
             if (!(dateMatches(date, start, end, single) || (start != null && start == date))) continue
             val endTime = ann.endTime.ifBlank { ann.startTime }
-            val t = findTeacher(ann.teacher, teachers)
+            val t = teacherLookup?.find(ann.teacher)
             val teacherName = ann.teacher?.takeIf { it.isNotBlank() } ?: ""
+            val distinctAuds = if (auds.size <= 1) auds else auds.distinct()
             for ((idx, slot) in slots.withIndex()) {
                 if (!overlaps(ann.startTime, endTime, slot)) continue
-                for (aud in auds.distinct()) {
+                for (aud in distinctAuds) {
                     acc[aud]!![idx].add(
                         LessonItem(
                             subject = "ОБЪЯВЛЕНИЕ",

@@ -58,7 +58,7 @@ fun TeachersScreen(vm: MainViewModel, st: UiState, onPickDate: () -> Unit) {
     val all = remember(st.hasData, st.generatedAt) { vm.allTeachers() }
     val filtered = remember(all, query) {
         val q = query.trim().lowercase()
-        if (q.isEmpty()) all else all.filter { it.fullName.lowercase().contains(q) }
+        if (q.isEmpty()) all else all.filter { it.fullNameLower.contains(q) }
     }
     val selId = st.selectedTeacherId
     val info = remember(selId, st.teacherDataVersion, st.hasData) { selId?.let { vm.teacherInfo(it) } }
@@ -182,7 +182,11 @@ fun TeachersScreen(vm: MainViewModel, st: UiState, onPickDate: () -> Unit) {
                 if (lessons.isEmpty()) {
                     item {
                         Text(
-                            if (info.hasSchedule) "В этот день занятий нет" else "Расписание преподавателя не найдено",
+                            when {
+                                info.isLoading -> "Загрузка расписания…"
+                                info.hasSchedule -> "В этот день занятий нет"
+                                else -> "Расписание преподавателя не найдено"
+                            },
                             modifier = Modifier.fillMaxWidth().padding(vertical = 24.dp),
                             textAlign = TextAlign.Center,
                             color = Pal.Muted2,

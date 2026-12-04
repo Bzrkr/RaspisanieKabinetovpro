@@ -26,22 +26,6 @@ fun ClockIcon(color: Color, modifier: Modifier = Modifier) {
 }
 
 @Composable
-fun BarsIcon(color: Color, modifier: Modifier = Modifier) {
-    Canvas(modifier.size(26.dp)) {
-        val s = size.width / 24f
-        val w = 4.5f * s
-        listOf(3f to 12f, 9.75f to 5f, 16.5f to 9f).forEach { (x, top) ->
-            drawRoundRect(
-                color,
-                topLeft = Offset(x * s, top * s),
-                size = Size(w, (21f - top) * s),
-                cornerRadius = CornerRadius(1.5f * s),
-            )
-        }
-    }
-}
-
-@Composable
 fun CalendarIcon(color: Color, modifier: Modifier = Modifier) {
     Canvas(modifier.size(24.dp)) {
         val s = size.width / 24f
