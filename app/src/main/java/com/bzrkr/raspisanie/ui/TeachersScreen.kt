@@ -147,37 +147,36 @@ fun TeachersScreen(vm: MainViewModel, st: UiState, onPickDate: () -> Unit) {
                 item {
                     Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                         NavButton(left = true) { vm.shiftDay(-1) }
-                        Column(
+                        Row(
                             Modifier
                                 .weight(1f)
                                 .heightIn(min = 44.dp)
                                 .clip(RoundedCornerShape(12.dp))
                                 .background(Color.White)
                                 .clickable(onClick = onPickDate)
-                                .padding(horizontal = 6.dp, vertical = 4.dp),
-                            horizontalAlignment = Alignment.CenterHorizontally,
-                            verticalArrangement = Arrangement.Center,
+                                .padding(start = 14.dp, end = 12.dp, top = 4.dp, bottom = 4.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
                         ) {
-                            Text(
-                                teacherDateFmt.format(st.date),
-                                color = Pal.Ink, fontSize = 16.sp, fontWeight = FontWeight.Bold,
-                                maxLines = 1, softWrap = false,
-                            )
-                            Text(
-                                Engine.dayName(st.date).lowercase() + " · " + Engine.weekNumber(st.date) + "-я неделя",
-                                color = Pal.Muted, fontSize = 12.sp,
-                                maxLines = 1, softWrap = false, overflow = TextOverflow.Ellipsis,
-                            )
+                            Column(
+                                modifier = Modifier.weight(1f),
+                                horizontalAlignment = Alignment.CenterHorizontally,
+                                verticalArrangement = Arrangement.Center,
+                            ) {
+                                Text(
+                                    teacherDateFmt.format(st.date),
+                                    color = Pal.Ink, fontSize = 16.sp, fontWeight = FontWeight.Bold,
+                                    maxLines = 1, softWrap = false,
+                                )
+                                Text(
+                                    Engine.dayName(st.date).lowercase() + " · " + Engine.weekNumber(st.date) + "-я неделя",
+                                    color = Pal.Muted, fontSize = 12.sp,
+                                    maxLines = 1, softWrap = false, overflow = TextOverflow.Ellipsis,
+                                )
+                            }
+                            CalendarIcon(Pal.Navy)
                         }
                         NavButton(left = false) { vm.shiftDay(1) }
-                        Box(
-                            Modifier
-                                .size(44.dp)
-                                .clip(RoundedCornerShape(12.dp))
-                                .background(Pal.ChipBg)
-                                .clickable(onClick = onPickDate),
-                            contentAlignment = Alignment.Center,
-                        ) { CalendarIcon(Pal.Navy) }
                     }
                 }
                 if (lessons.isEmpty()) {

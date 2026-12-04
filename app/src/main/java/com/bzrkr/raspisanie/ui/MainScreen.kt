@@ -88,6 +88,7 @@ import com.bzrkr.raspisanie.data.Engine
 import com.bzrkr.raspisanie.data.StaffViewModel
 import com.bzrkr.raspisanie.data.LessonItem
 import kotlinx.coroutines.delay
+import java.net.URLEncoder
 import java.time.Instant
 import java.time.LocalDate
 import java.time.LocalDateTime
@@ -160,7 +161,12 @@ fun MainScreen(vm: MainViewModel) {
                         onPickDate = { showDatePicker = true },
                     )
                     1 -> TeachersScreen(vm = vm, st = st, onPickDate = { showDatePicker = true })
-                    2 -> ChartsScreen()
+                    2 -> ChartsScreen(
+                        date = st.date,
+                        onShiftDay = { vm.shiftDay(it) },
+                        onPickDate = { showDatePicker = true },
+                        staffVm = staffVm,
+                    )
                     else -> SettingsScreen(vm = vm, st = st, staffVm = staffVm, onPaste = { showPaste = true })
                 }
                 SnackbarHost(snackbar, Modifier.align(Alignment.BottomCenter).padding(8.dp))
@@ -307,17 +313,21 @@ private fun TimelineScreen(
             Box(
                 Modifier
                     .weight(1f)
+                    .heightIn(min = 44.dp)
                     .clip(RoundedCornerShape(24.dp))
                     .background(Pal.HeaderPill)
                     .clickable(onClick = onPickDate),
                 contentAlignment = Alignment.Center,
             ) {
                 Row(
-                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(start = 16.dp, end = 16.dp, top = 4.dp, bottom = 4.dp),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
                     verticalAlignment = Alignment.CenterVertically,
-                    modifier = Modifier.padding(horizontal = 4.dp),
                 ) {
                     Column(
+                        modifier = Modifier.weight(1f),
                         horizontalAlignment = Alignment.CenterHorizontally,
                         verticalArrangement = Arrangement.spacedBy(2.dp),
                     ) {
@@ -332,41 +342,6 @@ private fun TimelineScreen(
                             maxLines = 1, softWrap = false, overflow = TextOverflow.Ellipsis,
                         )
                     }
-                    Spacer(Modifier.width(2.dp))
-                    Spacer(Modifier.width(2.dp))
-                    Spacer(Modifier.width(2.dp))
-                    Spacer(Modifier.width(2.dp))
-                    Spacer(Modifier.width(2.dp))
-                    Spacer(Modifier.width(2.dp))
-                    Spacer(Modifier.width(2.dp))
-                    Spacer(Modifier.width(2.dp))
-                    Spacer(Modifier.width(2.dp))
-                    Spacer(Modifier.width(2.dp))
-                    Spacer(Modifier.width(2.dp))
-                    Spacer(Modifier.width(2.dp))
-                    Spacer(Modifier.width(2.dp))
-                    Spacer(Modifier.width(2.dp))
-                    Spacer(Modifier.width(2.dp))
-                    Spacer(Modifier.width(2.dp))
-                    Spacer(Modifier.width(2.dp))
-                    Spacer(Modifier.width(2.dp))
-                    Spacer(Modifier.width(2.dp))
-                    Spacer(Modifier.width(2.dp))
-                    Spacer(Modifier.width(2.dp))
-                    Spacer(Modifier.width(2.dp))
-                    Spacer(Modifier.width(2.dp))
-                    Spacer(Modifier.width(2.dp))
-                    Spacer(Modifier.width(2.dp))
-                    Spacer(Modifier.width(2.dp))
-                    Spacer(Modifier.width(2.dp))
-                    Spacer(Modifier.width(2.dp))
-                    Spacer(Modifier.width(2.dp))
-                    Spacer(Modifier.width(2.dp))
-                    Spacer(Modifier.width(2.dp))
-                    Spacer(Modifier.width(2.dp))
-                    Spacer(Modifier.width(2.dp))
-                    Spacer(Modifier.width(2.dp))
-                    Spacer(Modifier.width(2.dp))
                     CalendarIcon(Color.White)
                 }
             }
@@ -530,7 +505,7 @@ private fun BottomBar(selected: Int, onSelect: (Int) -> Unit) {
                 when (i) {
                     0 -> ClockIcon(color)
                     1 -> Icon(Icons.Default.Person, contentDescription = null, tint = color, modifier = Modifier.size(26.dp))
-                    2 -> BarsIcon(color)
+                    2 -> CalendarIcon(color, Modifier.size(26.dp))
                     else -> Icon(Icons.Default.Settings, contentDescription = null, tint = color, modifier = Modifier.size(26.dp))
                 }
                 Text(
@@ -668,7 +643,10 @@ private fun DetailsDialog(room: String, item: LessonItem, onTeacher: (String) ->
                                 shape = RoundedCornerShape(12.dp),
                                 color = Color.White,
                                 border = BorderStroke(1.dp, Pal.Navy),
-                                onClick = { uri.openUri("https://iis.bsuir.by/schedule/$g") },
+                                onClick = {
+                                    val encodedGroup = URLEncoder.encode(g, "UTF-8")
+                                    runCatching { uri.openUri("https://iis.bsuir.by/schedule/$encodedGroup") }
+                                },
                             ) {
                                 Text(g, Modifier.padding(horizontal = 8.dp, vertical = 2.dp), color = Pal.Navy, fontSize = 13.sp)
                             }

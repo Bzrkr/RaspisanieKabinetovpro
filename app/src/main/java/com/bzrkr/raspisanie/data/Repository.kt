@@ -114,8 +114,9 @@ class Repository(context: Context) {
                     async(Dispatchers.IO) {
                         gate.withPermit {
                             val raw = try {
-                                httpGet(API_SCHEDULE + URLEncoder.encode(urlId, "UTF-8")).trim()
-                                    .takeIf { it.startsWith("{") } ?: emptySchedule
+                                httpGet(API_SCHEDULE + URLEncoder.encode(urlId, "UTF-8"), maxBytes = 5L * 1024 * 1024).trim()
+                                    .takeIf { it.startsWith("{") && runCatching { JSONObject(it) }.isSuccess }
+                                    ?: emptySchedule
                             } catch (e: Exception) {
                                 emptySchedule
                             }
@@ -461,7 +462,7 @@ class Repository(context: Context) {
 
     /** Скачивает announcement.json из GitHub и заменяет кэш. Возвращает число объявлений. */
     suspend fun downloadAnnouncements(): Int = withContext(Dispatchers.IO) {
-        val text = httpGet("$ANNOUNCEMENT_URL?t=${System.currentTimeMillis()}")
+        val text = httpGet("$ANNOUNCEMENT_URL?t=${System.currentTimeMillis()}", maxBytes = 5L * 1024 * 1024)
         val list = parseAnnouncements(text) // валидация
         remoteAnnFile.writeText(serializeAnnouncements(list))
         list.size
@@ -508,6 +509,8 @@ class Repository(context: Context) {
         for (i in 0 until arr.length()) {
             val o = arr.optJSONObject(i) ?: continue
             val start = str(o, "startLessonTime") ?: continue
+            val end = str(o, "endLessonTime") ?: start
+            if (runCatching { timeToMinutes(start); timeToMinutes(end) }.isFailure) continue
             val groupsArr = o.optJSONArray("studentGroups")
             val groups = ArrayList<String>()
             if (groupsArr != null) for (k in 0 until groupsArr.length()) {
@@ -520,7 +523,7 @@ class Repository(context: Context) {
                     auditories = strList(o.optJSONArray("auditories")),
                     note = str(o, "note"),
                     startTime = start,
-                    endTime = str(o, "endLessonTime") ?: start,
+                    endTime = end,
                     startDate = str(o, "startLessonDate"),
                     endDate = str(o, "endLessonDate") ?: str(o, "startLessonDate"),
                     dateLesson = str(o, "dateLesson"),
@@ -557,7 +560,11 @@ class Repository(context: Context) {
 
     // ---------------------------------------------------------------- сеть
 
-    private fun httpGet(url: String, onBytes: ((Long, Long) -> Unit)? = null): String {
+    private fun httpGet(
+        url: String,
+        onBytes: ((Long, Long) -> Unit)? = null,
+        maxBytes: Long = 50L * 1024 * 1024,
+    ): String {
         val c = URL(url).openConnection() as HttpURLConnection
         c.connectTimeout = 15_000
         c.readTimeout = 60_000
@@ -566,9 +573,10 @@ class Repository(context: Context) {
         if (onBytes != null) c.setRequestProperty("Accept-Encoding", "identity")
         try {
             if (c.responseCode !in 200..299) throw IOException("HTTP ${c.responseCode}")
-            if (onBytes == null) return c.inputStream.bufferedReader(Charsets.UTF_8).use { it.readText() }
             val total = c.contentLengthLong
-            val out = java.io.ByteArrayOutputStream(if (total > 0) total.toInt() else 1 shl 20)
+            if (total > maxBytes) throw IOException("Response too large ($total bytes)")
+            val initialCap = if (total > 0) total.coerceAtMost(8L * 1024 * 1024).toInt() else 64 * 1024
+            val out = java.io.ByteArrayOutputStream(initialCap)
             val buf = ByteArray(64 * 1024)
             var done = 0L
             var last = 0L
@@ -576,13 +584,16 @@ class Repository(context: Context) {
                 while (true) {
                     val n = ins.read(buf)
                     if (n < 0) break
-                    out.write(buf, 0, n)
                     done += n
-                    val now = System.nanoTime()
-                    if (now - last > 100_000_000L) { last = now; onBytes(done, total) }
+                    if (done > maxBytes) throw IOException("Response exceeded size limit")
+                    out.write(buf, 0, n)
+                    if (onBytes != null) {
+                        val now = System.nanoTime()
+                        if (now - last > 100_000_000L) { last = now; onBytes(done, total) }
+                    }
                 }
             }
-            onBytes(done, total)
+            onBytes?.invoke(done, total)
             return out.toString("UTF-8")
         } finally {
             c.disconnect()

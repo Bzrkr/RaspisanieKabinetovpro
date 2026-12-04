@@ -16,15 +16,11 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material3.DatePicker
-import androidx.compose.material3.DatePickerDialog
-import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
-import androidx.compose.material3.rememberDatePickerState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
@@ -50,9 +46,7 @@ import com.bzrkr.raspisanie.data.Staff
 import com.bzrkr.raspisanie.data.StaffMember
 import com.bzrkr.raspisanie.data.StaffSlot
 import com.bzrkr.raspisanie.data.StaffViewModel
-import java.time.Instant
 import java.time.LocalDate
-import java.time.ZoneOffset
 import java.time.format.DateTimeFormatter
 
 private val fmt = DateTimeFormatter.ofPattern("dd.MM.yyyy")
@@ -63,20 +57,21 @@ private sealed interface Row2 {
 }
 
 /** Вкладка «Графики»: графики работы сотрудников (данные из репозитория Bzrkr/wraspisanie). */
-@OptIn(ExperimentalMaterial3Api::class)
 @Composable
-fun ChartsScreen() {
-    val vm: StaffViewModel = viewModel()
-    val st by vm.state.collectAsState()
+fun ChartsScreen(
+    date: LocalDate,
+    onShiftDay: (Long) -> Unit,
+    onPickDate: () -> Unit,
+    staffVm: StaffViewModel = viewModel(),
+) {
+    val st by staffVm.state.collectAsState()
     val snack = remember { SnackbarHostState() }
-    var picker by remember { mutableStateOf(false) }
     var week by remember { mutableStateOf(false) }
 
     LaunchedEffect(st.message) {
-        st.message?.let { snack.showSnackbar(it); vm.messageShown() }
+        st.message?.let { snack.showSnackbar(it); staffVm.messageShown() }
     }
 
-    val date = st.date
     val weekNo = Engine.weekNumber(date)
     val rows = remember(st.members, date) {
         val today = date == LocalDate.now()
@@ -106,34 +101,65 @@ fun ChartsScreen() {
 
     Box(Modifier.fillMaxSize().background(Pal.Bg)) {
         Column(Modifier.fillMaxSize()) {
-            ScreenHeader("Графики работы", "${fmt.format(date)} · ${Engine.dayName(date)} · $weekNo-я неделя")
+            ScreenHeader(
+                title = "Графики работы",
+                trailing = {
+                    Box(
+                        Modifier
+                            .heightIn(min = 38.dp)
+                            .clip(RoundedCornerShape(12.dp))
+                            .background(Pal.Blue)
+                            .clickable { week = true }
+                            .padding(horizontal = 14.dp, vertical = 8.dp),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        Text(
+                            "Неделя",
+                            color = Color.White,
+                            fontSize = 14.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            maxLines = 1,
+                            softWrap = false,
+                        )
+                    }
+                },
+            )
             Row(
                 Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 10.dp),
                 verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                horizontalArrangement = Arrangement.spacedBy(10.dp),
             ) {
-                NavButton(left = true) { vm.shift(-1) }
-                Box(
+                NavButton(left = true) { onShiftDay(-1) }
+                Row(
                     Modifier
                         .weight(1f)
                         .heightIn(min = 44.dp)
                         .clip(RoundedCornerShape(12.dp))
-                        .background(Pal.ChipBg)
-                        .clickable { picker = true }
-                        .padding(horizontal = 8.dp),
-                    contentAlignment = Alignment.Center,
+                        .background(Color.White)
+                        .clickable(onClick = onPickDate)
+                        .padding(start = 14.dp, end = 12.dp, top = 4.dp, bottom = 4.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
                 ) {
-                    Text(
-                        fmt.format(date), color = Pal.Navy, fontSize = 16.sp, fontWeight = FontWeight.Bold,
-                        maxLines = 1, softWrap = false, overflow = TextOverflow.Ellipsis,
-                    )
+                    Column(
+                        modifier = Modifier.weight(1f),
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        verticalArrangement = Arrangement.Center,
+                    ) {
+                        Text(
+                            fmt.format(date),
+                            color = Pal.Ink, fontSize = 16.sp, fontWeight = FontWeight.Bold,
+                            maxLines = 1, softWrap = false,
+                        )
+                        Text(
+                            "${Engine.dayName(date)} · $weekNo-я неделя",
+                            color = Pal.Muted, fontSize = 12.sp,
+                            maxLines = 1, softWrap = false, overflow = TextOverflow.Ellipsis,
+                        )
+                    }
+                    CalendarIcon(Pal.Navy)
                 }
-                NavButton(left = false) { vm.shift(1) }
-                Box(
-                    Modifier.heightIn(min = 44.dp).clip(RoundedCornerShape(12.dp)).background(Pal.Navy)
-                        .clickable { week = true }.padding(horizontal = 12.dp),
-                    contentAlignment = Alignment.Center,
-                ) { Text("Неделя", color = Color.White, fontSize = 14.sp, maxLines = 1, softWrap = false) }
+                NavButton(left = false) { onShiftDay(1) }
             }
             if (st.members.isEmpty()) {
                 Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
@@ -164,20 +190,6 @@ fun ChartsScreen() {
             }
         }
         SnackbarHost(snack, Modifier.align(Alignment.BottomCenter).padding(bottom = 8.dp))
-    }
-
-    if (picker) {
-        val ps = rememberDatePickerState(initialSelectedDateMillis = date.atStartOfDay(ZoneOffset.UTC).toInstant().toEpochMilli())
-        DatePickerDialog(
-            onDismissRequest = { picker = false },
-            confirmButton = {
-                TextButton(onClick = {
-                    ps.selectedDateMillis?.let { vm.setDate(Instant.ofEpochMilli(it).atZone(ZoneOffset.UTC).toLocalDate()) }
-                    picker = false
-                }) { Text("OK") }
-            },
-            dismissButton = { TextButton(onClick = { vm.setDate(LocalDate.now()); picker = false }) { Text("Сегодня") } },
-        ) { DatePicker(state = ps) }
     }
 
     if (week) WeekDialog(st.members, weekNo, onClose = { week = false })
