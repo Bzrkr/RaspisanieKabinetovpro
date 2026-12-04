@@ -74,9 +74,10 @@ internal fun TeacherHeader(info: TeacherInfo) {
                         (t.lastName ?: t.fio).take(1).uppercase(),
                         color = Pal.Navy, fontSize = 28.sp, fontWeight = FontWeight.Bold,
                     )
-                    if (!t.photoLink.isNullOrBlank()) {
+                    val safePhoto = t.photoLink?.trim()?.takeIf { it.startsWith("https://", ignoreCase = true) }
+                    if (safePhoto != null) {
                         AsyncImage(
-                            model = t.photoLink,
+                            model = safePhoto,
                             contentDescription = null,
                             contentScale = ContentScale.Crop,
                             modifier = Modifier.fillMaxSize(),

@@ -121,7 +121,21 @@ class StaffViewModel(app: Application) : AndroidViewModel(app) {
                     c.readTimeout = 30_000
                     try {
                         if (c.responseCode !in 200..299) error("HTTP ${c.responseCode}")
-                        val t = c.inputStream.bufferedReader(Charsets.UTF_8).use { it.readText() }
+                        val maxBytes = 5L * 1024 * 1024
+                        if (c.contentLengthLong > maxBytes) error("Ответ слишком большой")
+                        val out = java.io.ByteArrayOutputStream()
+                        val buf = ByteArray(16 * 1024)
+                        var total = 0L
+                        c.inputStream.use { ins ->
+                            while (true) {
+                                val n = ins.read(buf)
+                                if (n < 0) break
+                                total += n
+                                if (total > maxBytes) error("Превышен лимит размера ответа")
+                                out.write(buf, 0, n)
+                            }
+                        }
+                        val t = out.toString("UTF-8")
                         t to Staff.parse(t) // проверяем до сохранения
                     } finally {
                         c.disconnect()
