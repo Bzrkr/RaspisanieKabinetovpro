@@ -25,10 +25,6 @@ import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.geometry.CornerRadius
-import androidx.compose.ui.geometry.Offset
-import androidx.compose.ui.geometry.Rect
-import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.StrokeCap
@@ -49,9 +45,14 @@ enum class LockState { NONE, CLOSED, OPEN, KEY, CLOSED_KEY }
 
 fun lockState(perSlot: List<List<LessonItem>>, slot: Int): LockState {
     if (perSlot.getOrNull(slot).isNullOrEmpty()) return LockState.NONE
-    val busy = perSlot.indices.filter { perSlot[it].isNotEmpty() }
-    val first = busy.first()
-    val last = busy.last()
+    var first = -1
+    var last = -1
+    for (i in perSlot.indices) {
+        if (perSlot[i].isNotEmpty()) {
+            if (first < 0) first = i
+            last = i
+        }
+    }
     return when {
         slot == first && slot == last -> LockState.CLOSED_KEY
         slot == first -> LockState.CLOSED
@@ -85,42 +86,6 @@ fun typeStyle(item: LessonItem): TypeStyle {
         "Зачет" -> style(0xFFE8C100, 0xFFFFF8D6, 0xFF8A6D00, label)
         else -> style(0xFF8A97AD, 0xFFEEF2FA, 0xFF4A5A75, label)
     }
-}
-
-// ------------------------------------------------------------------ иконки (рисуются как в SVG: контурные)
-
-@Composable
-fun LockIcon(open: Boolean, modifier: Modifier = Modifier, color: Color = Pal.Muted) {
-    Canvas(modifier.size(width = 18.dp, height = 23.dp)) {
-        val s = size.width / 22f
-        val stroke = Stroke(width = 2f * s, cap = StrokeCap.Round, join = StrokeJoin.Round)
-        drawRoundRect(
-            color = color,
-            topLeft = Offset(2f * s, 12f * s),
-            size = Size(18f * s, 14f * s),
-            cornerRadius = CornerRadius(3.5f * s),
-            style = stroke,
-        )
-        val shackle = Path().apply {
-            if (!open) {
-                moveTo(6f * s, 12f * s)
-                lineTo(6f * s, 8f * s)
-                arcTo(Rect(Offset(6f * s, 3f * s), Size(10f * s, 10f * s)), 180f, 180f, false)
-                lineTo(16f * s, 12f * s)
-            } else {
-                moveTo(6f * s, 12f * s)
-                lineTo(6f * s, 6f * s)
-                arcTo(Rect(Offset(6f * s, 1f * s), Size(10f * s, 10f * s)), 180f, 180f, false)
-                lineTo(16f * s, 8f * s)
-            }
-        }
-        drawPath(shackle, color, style = stroke)
-    }
-}
-
-@Composable
-fun KeyGlyph() {
-    Text("🔑", fontSize = 15.sp)
 }
 
 /** Эмодзи, как в веб-версии: 🔐🔑 одна пара за день, 🔐 первая, 🔓 середина, 🔑 последняя. */
@@ -274,25 +239,27 @@ fun RoomCard(
                 }
             }
         } else {
-            Row(Modifier.fillMaxHeight().clickable { onClick(items.first()) }) {
+            Row(Modifier.fillMaxHeight()) {
                 Box(Modifier.width(4.dp).fillMaxHeight().background(typeStyle(items.first()).bar))
                 Column(Modifier.weight(1f).padding(12.dp)) {
                     items.forEachIndexed { idx, item ->
                         if (idx > 0) {
                             HorizontalDivider(Modifier.padding(vertical = 8.dp), color = Pal.ChipBg)
                         }
-                        Row(verticalAlignment = Alignment.CenterVertically) {
-                            if (idx == 0) {
-                                RoomChip(room)
-                                Spacer(Modifier.width(6.dp))
+                        Column(Modifier.fillMaxWidth().clickable { onClick(item) }) {
+                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                if (idx == 0) {
+                                    RoomChip(room)
+                                    Spacer(Modifier.width(6.dp))
+                                }
+                                TypeChip(typeStyle(item))
+                                if (idx == 0) {
+                                    Spacer(Modifier.weight(1f))
+                                    LockMark(lock)
+                                }
                             }
-                            TypeChip(typeStyle(item))
-                            if (idx == 0) {
-                                Spacer(Modifier.weight(1f))
-                                LockMark(lock)
-                            }
+                            ItemBody(item, slot, onTeacher)
                         }
-                        ItemBody(item, slot, onTeacher)
                     }
                 }
             }

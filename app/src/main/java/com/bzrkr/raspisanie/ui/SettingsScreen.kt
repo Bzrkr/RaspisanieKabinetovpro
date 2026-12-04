@@ -22,6 +22,8 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import androidx.compose.runtime.getValue
 import com.bzrkr.raspisanie.MainViewModel
 import com.bzrkr.raspisanie.UiState
 import com.bzrkr.raspisanie.data.StaffViewModel
@@ -34,6 +36,7 @@ private val genFmt = DateTimeFormatter.ofPattern("dd.MM.yyyy HH:mm")
 @Composable
 fun SettingsScreen(vm: MainViewModel, st: UiState, staffVm: StaffViewModel, onPaste: () -> Unit) {
     val gen = st.generatedAt
+    val staffState by staffVm.state.collectAsStateWithLifecycle()
     Column(Modifier.fillMaxSize().background(Pal.Bg)) {
         ScreenHeader(
             "Настройки",
@@ -60,8 +63,11 @@ fun SettingsScreen(vm: MainViewModel, st: UiState, staffVm: StaffViewModel, onPa
                 Action("Вставить объявления (JSON)…", "Скопировать и вставить текст файла") { onPaste() }
             }
             Group("Графики") {
-                Action("Обновить графики работы", "Скачать данные из GitHub") {
-                    staffVm.refresh()
+                Action(
+                    "Обновить графики работы",
+                    if (staffState.loading) "Загрузка графиков…" else "Скачать данные из GitHub",
+                ) {
+                    if (!staffState.loading) staffVm.refresh()
                 }
             }
             Group("Отображение") {

@@ -5,6 +5,7 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
@@ -14,16 +15,15 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material3.SnackbarHost
-import androidx.compose.material3.SnackbarHostState
+import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.LaunchedEffect
-import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -39,6 +39,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.bzrkr.raspisanie.data.Engine
 import com.bzrkr.raspisanie.data.ShiftState
@@ -47,6 +48,7 @@ import com.bzrkr.raspisanie.data.StaffMember
 import com.bzrkr.raspisanie.data.StaffSlot
 import com.bzrkr.raspisanie.data.StaffViewModel
 import java.time.LocalDate
+import java.time.LocalDateTime
 import java.time.format.DateTimeFormatter
 
 private val fmt = DateTimeFormatter.ofPattern("dd.MM.yyyy")
@@ -60,32 +62,31 @@ private sealed interface Row2 {
 @Composable
 fun ChartsScreen(
     date: LocalDate,
+    now: LocalDateTime,
     onShiftDay: (Long) -> Unit,
     onPickDate: () -> Unit,
     staffVm: StaffViewModel = viewModel(),
 ) {
-    val st by staffVm.state.collectAsState()
-    val snack = remember { SnackbarHostState() }
+    val st by staffVm.state.collectAsStateWithLifecycle()
     var week by remember { mutableStateOf(false) }
 
-    LaunchedEffect(st.message) {
-        st.message?.let { snack.showSnackbar(it); staffVm.messageShown() }
-    }
-
     val weekNo = Engine.weekNumber(date)
-    val rows = remember(st.members, date) {
-        val today = date == LocalDate.now()
+    val nowMin = now.hour * 60 + now.minute
+    val todayDate = now.toLocalDate()
+    val rows = remember(st.members, date, todayDate, if (date == todayDate) nowMin else -1) {
+        val today = date == todayDate
         if (!today) {
             buildList {
                 add(Row2.Header("Смена", Pal.Ink2, Pal.ChipBg))
                 st.members.forEach { add(Row2.Person(it, Staff.slotsOf(it, date), false)) }
             }
         } else {
-            val now = Staff.nowMinutes()
-            val on = ArrayList<Row2.Person>(); val soon = ArrayList<Row2.Person>(); val done = ArrayList<Row2.Person>()
+            val on = ArrayList<Row2.Person>()
+            val soon = ArrayList<Row2.Person>()
+            val done = ArrayList<Row2.Person>()
             st.members.forEach { m ->
                 val s = Staff.slotsOf(m, date)
-                when (Staff.state(s, now)) {
+                when (Staff.state(s, nowMin)) {
                     ShiftState.ON_SHIFT -> on.add(Row2.Person(m, s, false))
                     ShiftState.UPCOMING -> soon.add(Row2.Person(m, s, false))
                     ShiftState.OTHER -> done.add(Row2.Person(m, s, true))
@@ -99,97 +100,113 @@ fun ChartsScreen(
         }
     }
 
-    Box(Modifier.fillMaxSize().background(Pal.Bg)) {
-        Column(Modifier.fillMaxSize()) {
-            ScreenHeader(
-                title = "Графики работы",
-                trailing = {
-                    Box(
-                        Modifier
-                            .heightIn(min = 38.dp)
-                            .clip(RoundedCornerShape(12.dp))
-                            .background(Pal.Blue)
-                            .clickable { week = true }
-                            .padding(horizontal = 14.dp, vertical = 8.dp),
-                        contentAlignment = Alignment.Center,
-                    ) {
-                        Text(
-                            "Неделя",
-                            color = Color.White,
-                            fontSize = 14.sp,
-                            fontWeight = FontWeight.SemiBold,
-                            maxLines = 1,
-                            softWrap = false,
-                        )
-                    }
-                },
-            )
-            Row(
-                Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 10.dp),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(10.dp),
-            ) {
-                NavButton(left = true) { onShiftDay(-1) }
-                Row(
+    Column(Modifier.fillMaxSize().background(Pal.Bg)) {
+        ScreenHeader(
+            title = "Графики работы",
+            trailing = {
+                Box(
                     Modifier
-                        .weight(1f)
-                        .heightIn(min = 44.dp)
+                        .heightIn(min = 38.dp)
                         .clip(RoundedCornerShape(12.dp))
-                        .background(Color.White)
-                        .clickable(onClick = onPickDate)
-                        .padding(start = 14.dp, end = 12.dp, top = 4.dp, bottom = 4.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        .background(Pal.Blue)
+                        .clickable { week = true }
+                        .padding(horizontal = 14.dp, vertical = 8.dp),
+                    contentAlignment = Alignment.Center,
                 ) {
-                    Column(
-                        modifier = Modifier.weight(1f),
-                        horizontalAlignment = Alignment.CenterHorizontally,
-                        verticalArrangement = Arrangement.Center,
-                    ) {
-                        Text(
-                            fmt.format(date),
-                            color = Pal.Ink, fontSize = 16.sp, fontWeight = FontWeight.Bold,
-                            maxLines = 1, softWrap = false,
-                        )
-                        Text(
-                            "${Engine.dayName(date)} · $weekNo-я неделя",
-                            color = Pal.Muted, fontSize = 12.sp,
-                            maxLines = 1, softWrap = false, overflow = TextOverflow.Ellipsis,
-                        )
-                    }
-                    CalendarIcon(Pal.Navy)
-                }
-                NavButton(left = false) { onShiftDay(1) }
-            }
-            if (st.members.isEmpty()) {
-                Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
                     Text(
-                        if (st.loading) "Загрузка графиков…" else "Нет данных. Нажмите ↻ для загрузки.",
-                        color = Pal.Muted, fontSize = 16.sp, textAlign = TextAlign.Center,
+                        "Неделя",
+                        color = Color.White,
+                        fontSize = 14.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        maxLines = 1,
+                        softWrap = false,
                     )
                 }
-            } else {
-                LazyColumn(
-                    Modifier.fillMaxSize(),
-                    contentPadding = androidx.compose.foundation.layout.PaddingValues(start = 16.dp, end = 16.dp, bottom = 24.dp),
-                    verticalArrangement = Arrangement.spacedBy(10.dp),
+            },
+        )
+        Row(
+            Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 10.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(10.dp),
+        ) {
+            NavButton(left = true) { onShiftDay(-1) }
+            Row(
+                Modifier
+                    .weight(1f)
+                    .heightIn(min = 44.dp)
+                    .clip(RoundedCornerShape(12.dp))
+                    .background(Color.White)
+                    .clickable(onClick = onPickDate)
+                    .padding(start = 14.dp, end = 12.dp, top = 4.dp, bottom = 4.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                Column(
+                    modifier = Modifier.weight(1f),
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    verticalArrangement = Arrangement.Center,
                 ) {
-                    items(rows.size, key = { i ->
-                        when (val r = rows[i]) { is Row2.Header -> "h:${r.text}"; is Row2.Person -> "p:${r.m.title}" }
-                    }) { i ->
-                        when (val r = rows[i]) {
-                            is Row2.Header -> Text(
-                                r.text.uppercase(), color = r.color, fontSize = 12.sp, fontWeight = FontWeight.Bold,
-                                modifier = Modifier.clip(RoundedCornerShape(6.dp)).background(r.bg)
-                                    .padding(horizontal = 10.dp, vertical = 5.dp),
-                            )
-                            is Row2.Person -> PersonCard(r)
-                        }
+                    Text(
+                        fmt.format(date),
+                        color = Pal.Ink, fontSize = 16.sp, fontWeight = FontWeight.Bold,
+                        maxLines = 1, softWrap = false,
+                    )
+                    Text(
+                        "${Engine.dayName(date)} · $weekNo-я неделя",
+                        color = Pal.Muted, fontSize = 12.sp,
+                        maxLines = 1, softWrap = false, overflow = TextOverflow.Ellipsis,
+                    )
+                }
+                CalendarIcon(Pal.Navy)
+            }
+            NavButton(left = false) { onShiftDay(1) }
+        }
+        if (st.members.isEmpty()) {
+            Box(Modifier.fillMaxSize().padding(24.dp), contentAlignment = Alignment.Center) {
+                if (st.loading) {
+                    Column(
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        verticalArrangement = Arrangement.spacedBy(12.dp),
+                    ) {
+                        CircularProgressIndicator(color = Pal.Navy)
+                        Text("Загрузка графиков…", color = Pal.Muted, fontSize = 16.sp)
+                    }
+                } else {
+                    Column(
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        verticalArrangement = Arrangement.spacedBy(12.dp),
+                    ) {
+                        Text(
+                            "Графики работы ещё не загружены",
+                            color = Pal.Muted, fontSize = 16.sp, textAlign = TextAlign.Center,
+                        )
+                        Button(
+                            onClick = { staffVm.refresh() },
+                            colors = ButtonDefaults.buttonColors(containerColor = Pal.Navy),
+                        ) { Text("Загрузить графики") }
+                    }
+                }
+            }
+        } else {
+            LazyColumn(
+                Modifier.fillMaxSize(),
+                contentPadding = PaddingValues(start = 16.dp, end = 16.dp, bottom = 24.dp),
+                verticalArrangement = Arrangement.spacedBy(10.dp),
+            ) {
+                items(rows.size, key = { i ->
+                    when (val r = rows[i]) { is Row2.Header -> "h:$i:${r.text}"; is Row2.Person -> "p:$i:${r.m.title}" }
+                }) { i ->
+                    when (val r = rows[i]) {
+                        is Row2.Header -> Text(
+                            r.text.uppercase(), color = r.color, fontSize = 12.sp, fontWeight = FontWeight.Bold,
+                            modifier = Modifier.clip(RoundedCornerShape(6.dp)).background(r.bg)
+                                .padding(horizontal = 10.dp, vertical = 5.dp),
+                        )
+                        is Row2.Person -> PersonCard(r)
                     }
                 }
             }
         }
-        SnackbarHost(snack, Modifier.align(Alignment.BottomCenter).padding(bottom = 8.dp))
     }
 
     if (week) WeekDialog(st.members, weekNo, onClose = { week = false })
@@ -239,7 +256,7 @@ private fun WeekDialog(members: List<StaffMember>, weekNo: Int, onClose: () -> U
                     TextButton(onClick = onClose) { Text("Закрыть") }
                 }
                 LazyColumn(Modifier.heightIn(max = 560.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                    items(members, key = { it.title }) { m ->
+                    itemsIndexed(members, key = { i, m -> "$i:${m.title}" }) { _, m ->
                         Surface(shape = RoundedCornerShape(12.dp), color = Color.White, modifier = Modifier.fillMaxWidth()) {
                             Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
                                 Text(m.title, color = Pal.Ink, fontSize = 16.sp, fontWeight = FontWeight.Bold)
