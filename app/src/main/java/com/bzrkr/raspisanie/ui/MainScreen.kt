@@ -508,13 +508,18 @@ private fun BottomBar(selected: Int, onSelect: (Int) -> Unit) {
             .shadow(10.dp)
             .background(Color.White)
             .navigationBarsPadding()
-            .padding(vertical = 6.dp),
+            .padding(horizontal = 4.dp, vertical = 4.dp),
     ) {
         val weights = listOf(1f, 1.35f, 1f, 1.1f)
         labels.forEachIndexed { i, label ->
             val color = if (selected == i) Pal.Blue else Pal.Muted
             Column(
-                Modifier.weight(weights[i]).clickable { onSelect(i) }.padding(vertical = 4.dp),
+                Modifier
+                    .weight(weights[i])
+                    .padding(horizontal = 2.dp)
+                    .clip(RoundedCornerShape(20.dp))
+                    .clickable { onSelect(i) }
+                    .padding(vertical = 6.dp),
                 horizontalAlignment = Alignment.CenterHorizontally,
             ) {
                 when (i) {
